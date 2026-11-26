@@ -17,6 +17,6 @@
 </p>
 <p style="font-family:Arial, Helvetica, sans-serif; font-size:14px; color:#1a1a1a; line-height:1.5; margin:0 0 12px 0;">
     En cas de question ou d'empêchement, appelez la CCI-CI au
-    <strong>27 20 33 16 00</strong> et demandez une personne de la DAEPS pour
+    <strong>27 20 33 16 00</strong> et demandez une personne de la DAEPSP pour
     le projet CASA.
 </p>

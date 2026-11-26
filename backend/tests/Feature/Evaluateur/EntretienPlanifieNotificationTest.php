@@ -97,6 +97,7 @@ class EntretienPlanifieNotificationTest extends TestCase
             $this->assertStringContainsString('09h00', $corps);
             $this->assertStringContainsString("Chambre de Commerce et d'Industrie", $corps);
             $this->assertStringContainsString('6 avenue Joseph Anoma', $corps);
+            $this->assertStringContainsString('DAEPSP', $corps);
             foreach (['score', 'barème', 'note', 'grille', 'evalue'] as $mot) {
                 $this->assertStringNotContainsStringIgnoringCase($mot, $corps, "« {$mot} » ne doit pas apparaître dans le mail");
             }
@@ -125,6 +126,7 @@ class EntretienPlanifieNotificationTest extends TestCase
             // doivent aussi y être lisibles (pas que dans le HTML).
             $this->assertStringContainsString('6 avenue Joseph Anoma', $texte);
             $this->assertStringContainsString('27 20 33 16 00', $texte);
+            $this->assertStringContainsString('DAEPSP', $texte);
 
             return true;
         });
