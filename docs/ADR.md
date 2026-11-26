@@ -1060,6 +1060,34 @@ Le refus « retour au pool interdit sur dossier verrouillé » est une décision
 
 ---
 
+## ADR-50 — Convocation à l'entretien : e-mail HTML enrichi (Lot entretien-html)
+
+**Contexte.** La convocation (et sa replanification) n'existaient jusqu'ici que comme un e-mail texte brut minimal (date/heure/lieu). L'administration veut un e-mail HTML enrichi : adresse complète des deux sites, lien Maps, consignes (pièce d'identité, 15 minutes avant), numéro de téléphone CCI-CI, date en toutes lettres en français, fuseau Africa/Abidjan — sans jamais exposer de donnée évaluateur.
+
+**Correction d'un malentendu initial.** Le plan de ce lot distinguait au départ « le SMS actuel » (à préserver intact) d'un nouvel e-mail à ajouter EN PLUS. Lecture du code : **il n'existe et n'a jamais existé de canal SMS dans CASA** (`docs/POINTS-OUVERTS.md`, section Notifications, ligne SMS — passerelle restée `🟠 Ouvert` depuis le Lot 12). Le texte décrit comme « le SMS » était en réalité l'e-mail texte brut déjà envoyé par `EntretienPlanifie`/`EntretienReplanifie`. Décision retenue en conséquence : **UN SEUL e-mail par événement**, jamais deux convocations pour le même entretien — `toMail()` de chacune des deux classes devient MULTIPART (vue HTML + vue texte), rien n'est ajouté « en plus ».
+
+**Les deux vues texte restent les fichiers D'ORIGINE, ENRICHIES (pas réutilisées sans modification — correction de revue).** `emails/entretien-planifie.blade.php` et `emails/entretien-replanifie.blade.php` servent désormais de partie TEXTE du message multipart (`MailMessage::text()`) ; date/heure/lieu bruts restent affichés tels qu'avant ce lot, mais chaque vue gagne le nom du site + son adresse (via `$site`, déjà disponible dans les données partagées — cf. ci-dessous), la consigne pièce d'identité/15 minutes, et la phrase téléphone CCI-CI — pour que l'alternative texte reste une convocation complète, pas seulement le strict minimum « date/heure/lieu lisibles » demandé au départ. Seules deux nouvelles vues HTML sont ajoutées (`entretien-planifie-html.blade.php`, `entretien-replanifie-html.blade.php`), plus un partiel PARTAGÉ entre les deux (`entretien-lieu-consignes.blade.php` : bloc lieu encadré + bouton Maps + consignes pièce d'identité/15 min + téléphone CCI-CI) — ce partiel est HTML uniquement, les vues texte reproduisent le même contenu sans balisage.
+
+**Piège Laravel rencontré : `MailMessage::text($view, $data)` ÉCRASE `viewData`, ne le fusionne pas.** `text()` délègue à `view()`, qui fait `$this->viewData = $data` sans fusion avec les données déjà posées par l'appel `->view($htmlView, $htmlData)` précédent — un `$data` différent par vue faisait perdre silencieusement les clés HTML-only (`dateLongue`, `site`, `lienMaps`) à l'exécution réelle (`ViewException: Undefined variable $dateLongue`, reproduit puis corrigé). Solution : un seul tableau `$donnees`, identique, passé aux deux appels `->view()` et `->text()` — chaque vue n'utilise que les clés qui la concernent, les autres sont ignorées sans risque.
+
+**`SitesEntretien` (`App\Domain\Entretien`) — enrichissement d'affichage, AUCUNE migration.** `entretien.lieu` reste exactement les deux valeurs déjà imposées par `Rule::in(['Le Plateau', '2 Plateaux Vallons'])` (`EnregistrerEntretienRequest`) et la contrainte CHECK Postgres `entretien_lieu_check` — ni l'une ni l'autre n'est touchée. `SitesEntretien::SITES` fait correspondre ces deux clés EXISTANTES à un nom de site complet et une adresse (même patron de liste blanche défensive que `StatutsRestaurables`, ADR-49) ; `SitesEntretien::lienMaps()` construit une URL de recherche Google Maps par adresse (`maps/search/?api=1&query=`, aucune clé API, aucune coordonnée inventée — à valider par l'administration en ouvrant les deux liens réels).
+
+**Date et heure.** `dateLongue()` (dupliquée volontairement dans les deux classes de notification, pas de pont) reparse la chaîne `d/m/Y` déjà produite par `EntretienController::update` avec `Carbon::createFromFormat(..., 'Africa/Abidjan')->locale('fr')->isoFormat('dddd D MMMM YYYY')` — `APP_LOCALE=fr` était déjà positionné (`.env.example`), aucune dépendance nouvelle (`nesbot/carbon` déjà présent). Abidjan n'a pas d'heure d'été (UTC+0 à l'année) : pas de dérive numérique avec `config('app.timezone') = 'UTC'`, mais le fuseau est posé explicitement par robustesse plutôt que de compter sur cette coïncidence. `heureFormatee()` transforme la colonne `time` Postgres (`09:00:00`) en `09h00`.
+
+**Sujet.** `EntretienPlanifie` : « Convocation à votre entretien CASA : {date en toutes lettres} à {heure} ». `EntretienReplanifie` : « Modification de votre convocation CASA : … » — le corps énonce explicitement en gras qu'il s'agit d'une MODIFICATION qui REMPLACE la convocation précédente, jamais une nouvelle convocation.
+
+**Wordmark texte, pas de logo.** Aucun fichier logo CASA n'existe dans le dépôt (seuls des logos PARTENAIRES existent sous `frontend/public/`) — les deux vues HTML affichent pour l'instant un simple texte stylé « CASA » en en-tête, avec un commentaire Blade explicite invitant à le remplacer par une balise `<img>` si un logo est fourni un jour.
+
+**Contenu : toujours uniquement date/heure/lieu — jamais de score, de barème ni de donnée évaluateur.** Comme pour ADR-33/Lot 15b, le canal `database` (`toDatabase()`) n'est PAS touché par ce lot (volet e-mail uniquement).
+
+**Tests.** `EntretienPlanifieNotificationTest`/`EntretienReplanifieNotificationTest` : les assertions de contenu sur `render()` (qui rend désormais la partie HTML) sont mises à jour — `06/07/2026`/« Le Plateau » bruts remplacés par la date en toutes lettres et le nom/adresse réels du site, comparaison faite sur le texte décodé (`html_entity_decode`, Blade échappant `'` et `&`) — rien n'est supprimé sans équivalent, les assertions « pas de score/barème/… » restent inchangées. Nouveaux tests, sur les deux classes : vue texte (date/heure/lieu bruts toujours lisibles, PLUS adresse du site et téléphone CCI-CI désormais présents, vérifiés explicitement pour les deux sites), sujet exact, lien Maps, et — nouveauté de couverture, jamais testée jusqu'ici pour ces deux classes — absence du prénom/nom/e-mail RÉELS de l'évaluateur affecté, dans le HTML ET dans le texte.
+
+**Points ouverts.** (1) `docs/POINTS-OUVERTS.md` — aucune notification n'est envoyée au candidat quand son entretien est supprimé par une réattribution (`ReattributionController`, bloc `$brouillonEntretien`) ; trouvé en revue de ce lot, hors périmètre (pas demandé). (2) Lien logo à remplacer si un fichier est fourni. (3) Les deux liens Maps générés restent à valider visuellement par l'administration.
+
+**Déploiement.** Aucune migration, aucune variable d'environnement nouvelle.
+
+---
+
 ## Points laissés ouverts pour un lot ultérieur (non traités ici)
 
 > **Inventaire vivant à jour : [`docs/POINTS-OUVERTS.md`](POINTS-OUVERTS.md)** (Lot 9c, ADR-28).
